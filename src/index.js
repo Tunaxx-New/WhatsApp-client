@@ -3,6 +3,7 @@ import QRCode from 'qrcode';
 import makeWASocket, {
     useMultiFileAuthState,
     DisconnectReason,
+    fetchLatestWaWebVersion,
 } from '@whiskeysockets/baileys';
 
 const app = express();
@@ -39,10 +40,19 @@ async function startWhatsApp() {
         const { state, saveCreds } =
             await useMultiFileAuthState(SESSION_DIR);
 
-        const newSock = makeWASocket({
-            auth: state,
-            printQRInTerminal: false,
-        });
+        const waVersion = await fetchLatestWaWebVersion();
+
+		if (!waVersion.isLatest) {
+			throw new Error(`Failed to fetch latest WhatsApp version: ${waVersion.version.join('.')}`);
+		}
+
+		console.log(`Using WhatsApp Web version: ${waVersion.version.join('.')}`);
+
+		const newSock = makeWASocket({
+			auth: state,
+			version: waVersion.version,
+			printQRInTerminal: false,
+		});
 
 		if (sock && sock !== newSock) {
 			try {

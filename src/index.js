@@ -73,6 +73,15 @@ async function startWhatsApp() {
                 qr: newQr
             } = update;
 
+			if (connection === 'close') {
+				const error = lastDisconnect?.error;
+				console.error('Disconnect details:', {
+					statusCode: error?.output?.statusCode,
+					data: error?.data,
+					message: error?.message,
+				});
+			}
+
             if (newQr) {
                 qr = newQr;
                 console.log('New WhatsApp QR generated');
@@ -195,46 +204,79 @@ app.get('/whatsapp/qr', async (req, res) => {
     `);
 });
 
-// Send message
+/**
+ * Sends a WhatsApp message to a phone number.
+ *
+ * @route POST /whatsapp/send
+ * @param {string} phone Recipient phone number in international format.
+ * @param {string} message Message text.
+ * @returns {Promise<void>}
+ */
 app.post('/whatsapp/send', async (req, res) => {
     try {
         if (!connected || !sock) {
             return res.status(503).json({
+                success: false,
                 error: 'WhatsApp is not connected',
             });
         }
 
-        const { phone, message } = req.body;
+        const { phone, message } = req.body ?? {};
 
-        if (!phone || !message) {
+        if (typeof phone !== 'string' || typeof message !== 'string' || !phone.trim() || !message.trim()) {
             return res.status(400).json({
+                success: false,
                 error: 'phone and message are required',
             });
         }
 
-        const jid = `${phone}@s.whatsapp.net`;
+        const normalizedPhone = phone.replace(/\D/g, '');
+
+        if (!/^\d{10,15}$/.test(normalizedPhone)) {
+            return res.status(400).json({
+                success: false,
+                error: 'Invalid phone number',
+            });
+        }
 
         const result = await queueSend(async () => {
             if (!connected || !sock) {
                 throw new Error('WhatsApp disconnected');
             }
 
-            console.log(`Sending WhatsApp message to ${jid}`);
+            const contacts = await sock.onWhatsApp(normalizedPhone);
 
-            return await sock.sendMessage(jid, {
-                text: message,
+            console.log('onWhatsApp result:', JSON.stringify(contacts, null, 2));
+
+            const contact = contacts?.find(item => item.exists && item.jid);
+
+            if (!contact) {
+                const error = new Error('WhatsApp account not found');
+                error.statusCode = 404;
+                throw error;
+            }
+
+            console.log(`Sending WhatsApp message to ${contact.lid} or ${contact.jid}`);
+
+            return await sock.sendMessage(contact.lid || contact.jid, {
+                text: message.trim(),
             });
         });
 
-        res.json({
+        return res.json({
             success: true,
-            message_id: result?.key?.id,
+            message_id: result?.key?.id ?? null,
         });
 
     } catch (error) {
-        console.error('WhatsApp send error:', error);
+        console.error('WhatsApp send error:', {
+            message: error.message,
+            data: error.data,
+            output: error.output,
+            stack: error.stack,
+        });
 
-        res.status(500).json({
+        return res.status(error.statusCode ?? 500).json({
             success: false,
             error: error.message,
         });
